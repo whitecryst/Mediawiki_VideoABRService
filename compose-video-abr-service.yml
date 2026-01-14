@@ -1,0 +1,11 @@
+
+services:
+  video-abr-service:
+    build: 
+      context: ./video-abr-service/
+      dockerfile: video-abr-service.Dockerfile
+    container_name: video-abr-service
+    volumes:
+      - /mnt/storagebox/WarriorSection/Video:/mnt/storagebox/WarriorSection/Video:rw
+    cpus: 3  # Optional CPU limit
+    restart: unless-stopped

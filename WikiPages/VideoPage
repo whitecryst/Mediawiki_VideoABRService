@@ -1,0 +1,1 @@
+{{#widget:VideoABR|url={{{page}}}|preview={{filepath:{{{image}}}}} }}

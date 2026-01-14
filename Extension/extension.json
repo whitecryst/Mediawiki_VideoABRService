@@ -1,0 +1,19 @@
+{
+    "name": "VideoServe",
+    "author": "Kolja Bailly",
+    "version": "1.0",
+    "description": "Serves video files via proxy as MP4 or ABR(DASH/HLS) with optional paywall protection",
+    "type": "specialpage",
+    "AutoloadClasses": {
+        "SpecialVideoServeMP4": "includes/SpecialVideoServeMP4.php",
+        "SpecialVideoServeABR": "includes/SpecialVideoServeABR.php"
+    },
+    "SpecialPages": {
+        "VideoServeMP4": "SpecialVideoServeMP4",
+        "VideoServeABR": "SpecialVideoServeABR"
+    },
+    "manifest_version": 2,
+    "requires": {
+		"MediaWiki": "1.39.*"
+	}
+}

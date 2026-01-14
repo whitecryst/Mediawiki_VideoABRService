@@ -1,0 +1,228 @@
+<!-- Paywall Overlay -->
+<div id="paywall-overlay" hidden>
+    <div class="paywall-box">
+        <button id="paywall-close"
+            style="position:absolute; top:8px; right:8px; font-size:18px; background:none; border:none; color:#fff; cursor:pointer;">X</button>
+        <h2>Premium content</h2>
+        <p>You need full access, to watch the entire video</p>
+        <div class="paywall-actions">
+            <a href="/Special:UserLogin?returnto=<!--{$url|escape:" html"}-->" class="btn">Log in</a>
+            <a href="/Warrior_indexpage" class="btn primary">Subscribe</a>
+            <a href="" id="paywall-close2" class="btn secondary">Not now</a>
+        </div>
+    </div>
+</div>
+
+
+<!-- Video Container -->
+<div id="video-container" style="width:100%; position: relative; margin:auto;">
+    <video id="videoplayer" poster="<!--{$preview|escape:'html'}-->"></video>
+</div>
+
+<!-- Shaka Player -->
+<script src="https://cdn.jsdelivr.net/npm/shaka-player@4.16.3/dist/shaka-player.compiled.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/shaka-player@4.16.3/dist/controls.css" />
+<script src="https://cdn.jsdelivr.net/npm/shaka-player@4.16.3/dist/shaka-player.ui.js"></script>
+
+<style>
+    #video-container {
+        width: 100%;
+        height: 480px;
+        position: relative;
+    }
+
+    #videoplayer {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+    }
+
+    #shaka-player-ui-thumbnail-container {
+        overflow: hidden !important;
+    }
+
+    #shaka-player-ui-thumbnail-image {
+        position: absolute !important;
+        max-width: none !important;
+        max-height: none !important;
+        width: auto !important;
+        height: auto !important;
+        object-fit: unset !important;
+    }
+
+    #paywall-overlay {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.75);
+        z-index: 99999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    #paywall-overlay[hidden] {
+        display: none;
+    }
+
+    .paywall-box {
+        background: #111;
+        color: #fff;
+        max-width: 420px;
+        width: 90%;
+        padding: 24px;
+        border-radius: 10px;
+        text-align: center;
+    }
+
+    .paywall-box h2 {
+        margin-top: 0;
+    }
+
+    .paywall-actions {
+        margin-top: 20px;
+        display: flex;
+        gap: 12px;
+        justify-content: center;
+    }
+
+    .paywall-actions .btn {
+        padding: 10px 16px;
+        border-radius: 6px;
+        text-decoration: none;
+        background: #28A745;
+        color: #fff;
+    }
+
+    .paywall-actions .btn.primary {
+        background: #007bff;
+    }
+
+    .paywall-actions .btn.secondary {
+        background: #e50914;
+    }
+</style>
+
+<script>
+    let video;
+    let player;
+    document.addEventListener('DOMContentLoaded', async () => {
+        shaka.polyfill.installAll();
+        if (!shaka.Player.isBrowserSupported()) return console.error('Browser not supported');
+
+        video = document.getElementById('videoplayer');
+        player = new shaka.Player(video);
+        const ui = new shaka.ui.Overlay(player, video.parentElement, video);
+
+        //player.configure({ abr: { enabled: true } });
+        //disable abr before play and during seek
+        player.configure({ abr: { enabled: false } });
+        player.addEventListener('playing', () => {
+            player.configure({ abr: { enabled: true } });
+        });
+        player.addEventListener('seeking', () => {
+            player.configure({ abr: { enabled: false } });
+        });
+
+        player.addEventListener('seeked', () => {
+            player.configure({ abr: { enabled: true } });
+        });
+
+        player.configure({
+            abr: {
+                enabled: true,
+                defaultBandwidthEstimate: 6_000_000,
+                switchInterval: 4,
+                bandwidthUpgradeTarget: 0.7,
+                bandwidthDowngradeTarget: 0.9,
+                restrictToElementSize: true
+            }
+        });
+
+        player.configure({
+            streaming: {
+                bufferingGoal: 12,        // seconds
+                rebufferingGoal: 4,
+                bufferBehind: 15,
+                startAtSegmentBoundary: true
+            }
+        });
+
+
+        const baseUrl = 'https://kungfu-wiki.com/Special:VideoServeABR/<!--{$url|escape:"html"}-->';
+        const useHls = video.canPlayType('application/vnd.apple.mpegurl') !== '';
+        const codecFolder = 'h264';
+        const formatFolder = useHls ? 'hls' : 'dash';
+        const sourceUrl = useHls
+            ? `${baseUrl}/${formatFolder}/${codecFolder}/master.m3u8`
+            : `${baseUrl}/${formatFolder}/${codecFolder}/manifest.mpd`;
+
+        try {
+            await player.load(sourceUrl);
+            const filtered = player.getVariantTracks().filter(t => t.videoCodec.startsWith('avc1'));
+            if (filtered.length) player.selectVariantTrack(filtered[0], true);
+            try { await player.addThumbnailsTrack(`${baseUrl}/thumbnails/thumbs.vtt`, 'text/vtt'); }
+            catch (e) { console.error('Thumbnail error', e); }
+        } catch (e) { console.error('Error loading video', e); }
+
+        let previewLimit = null;
+        player.addEventListener('loaded', () => {
+            const duration = player.getDuration();
+            if (isFinite(duration) && duration > 0) {
+                previewLimit = duration * 0.20;
+                console.log("previewLimit: ".previewLimit);
+            }
+        });
+        video.addEventListener('timeupdate', () => {
+            if (!previewLimit || paywallShown) return;
+
+            if (video.currentTime >= previewLimit) {
+                showPaywallOverlay();
+            }
+        });
+
+
+        let paywallShown = false;
+        function showPaywallOverlay() {
+            console.log("showOverlay()");
+            if (paywallShown) return;
+            paywallShown = true;
+            const overlay = document.getElementById('paywall-overlay');
+            if (!overlay) return console.error('Paywall overlay not found');
+            document.querySelectorAll('video').forEach(v => { try { v.pause(); } catch { } });
+            document.body.style.overflow = 'hidden';
+            overlay.hidden = false;
+        }
+        function hidePaywallOverlay() {
+            const overlay = document.getElementById('paywall-overlay');
+            if (!overlay) return;
+            overlay.hidden = true;
+            document.body.style.overflow = '';
+            paywallShown = false;
+        }
+
+        // Paywall detection
+        player.addEventListener('error', (event) => {
+            const err = event.detail;
+
+            // Only show paywall if user is already near preview end
+            if (
+                err &&
+                err.data &&
+                video.currentTime >= (previewLimit ?? Infinity)
+            ) {
+                showPaywallOverlay();
+            } else {
+                console.warn('Shaka error (ignored for paywall):', err);
+            }
+        });
+
+        const closeBtn1 = document.getElementById('paywall-close');
+        const closeBtn2 = document.getElementById('paywall-close2');
+        closeBtn1.addEventListener('click', () => { hidePaywallOverlay(); });
+        closeBtn2.addEventListener('click', () => { hidePaywallOverlay(); });
+
+
+    });
+
+
+</script>

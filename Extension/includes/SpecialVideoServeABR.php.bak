@@ -1,0 +1,123 @@
+<?php
+
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Request\RequestContext;
+use SMW\StoreFactory;
+use Title;
+
+class SpecialVideoServeABR extends SpecialPage {
+    
+    public function __construct() {
+        parent::__construct('VideoServeABR', '', true);
+    }
+
+
+    public function execute($subPage) {
+        $request = $this->getRequest();
+        $user = $this->getUser();
+
+        $this->setHeaders();
+
+        // Get requested file path from subpage
+        $filename = rawurldecode($subPage ?: $request->getText('file', ''));
+        $basePath = '/mnt/storagebox/WarriorSection/Video/';
+        $path = realpath($basePath . $filename);
+
+        // 1. Check: file exists and is inside base path
+        if (!$path || !is_file($path) || strpos($path, realpath($basePath)) !== 0) {
+            header('HTTP/1.1 404 Not Found');
+            echo 'File not found, usage: Special:VideoServerABR/<video folder>';
+            exit;
+        }
+
+        // 2. Detect if this is a Paywall request
+        
+        $relativePath = str_replace(realpath($basePath) . '/', '', $path);
+        $parts = explode('/', $relativePath);
+        $section = strtolower($parts[0] ?? '');
+        error_log("User groups: " . implode(',', $user->getGroups()));
+        error_log("Requested folder: " . $path);
+        if ($section === 'paywall') {
+            // Check user login
+            if (!$user->isRegistered()) {
+                header('HTTP/1.1 403 Forbidden');
+                header('Content-Type: text/plain; charset=utf-8');
+                echo 'Login required to access this video.';
+                exit;
+            }
+
+            // Check user group
+            $allowedGroups = ['paid', 'sysop'];
+            $userGroups = array_map('strtolower', $user->getGroups());
+            if (!array_intersect($allowedGroups, $userGroups)) {
+                header('HTTP/1.1 403 Forbidden');
+                echo 'Insufficient permissions';
+                exit;
+            }
+        }
+
+        // 3. Serve file with correct Content-Type
+        $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        $mimeTypes = [
+            'mp4'  => 'video/mp4',
+            'm3u8' => 'application/vnd.apple.mpegurl',
+            'ts'   => 'video/mp2t',
+            'mpd'  => 'application/dash+xml',
+            'webm' => 'video/webm',
+            'jpg'  => 'image/jpeg',
+            'png'  => 'image/png',
+            'vtt'  => 'text/vtt'
+        ];
+
+        $contentType = $mimeTypes[$ext] ?? 'application/octet-stream';
+        header('Content-Type: ' . $contentType);
+        header('Accept-Ranges: bytes');
+
+        // 4. Handle video chunking (for .mp4, .ts, etc.)
+        $fileSize = filesize($path);
+        $start = 0;
+        $end = $fileSize - 1;
+
+        if (isset($_SERVER['HTTP_RANGE'])) {
+            $range = $_SERVER['HTTP_RANGE'];
+            if (preg_match('/bytes=(\d*)-(\d*)/', $range, $matches)) {
+                if ($matches[1] !== '') $start = intval($matches[1]);
+                if ($matches[2] !== '') $end = intval($matches[2]);
+
+                if ($start > $end || $end >= $fileSize) {
+                    header('HTTP/1.1 416 Range Not Satisfiable');
+                    header("Content-Range: bytes */$fileSize");
+                    exit;
+                }
+
+                header('HTTP/1.1 206 Partial Content');
+            }
+        }
+
+        $length = $end - $start + 1;
+        header("Content-Length: $length");
+        header("Content-Range: bytes $start-$end/$fileSize");
+
+        // 5. Stream file contents
+        $fp = fopen($path, 'rb');
+        if (!$fp) {
+            header('HTTP/1.1 500 Internal Server Error');
+            echo 'Failed to open file';
+            exit;
+        }
+
+        fseek($fp, $start);
+        $bufferSize = 8192;
+        while (!feof($fp) && ($pos = ftell($fp)) <= $end) {
+            if ($pos + $bufferSize > $end) {
+                $bufferSize = $end - $pos + 1;
+            }
+            set_time_limit(0);
+            echo fread($fp, $bufferSize);
+            flush();
+        }
+
+        fclose($fp);
+        exit;
+    }
+}
